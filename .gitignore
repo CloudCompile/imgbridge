@@ -1,2 +1,18 @@
-skills/
+# Dependencies
 node_modules/
+
+# Skills (workspace)
+skills/
+
+# Environment / secrets — NEVER commit
+.env
+.env.*
+!.env.example
+.vercel/
+
+# Local dev artifacts
+*.log
+.DS_Store
+
+# Local databases (workspace template artifact)
+db/

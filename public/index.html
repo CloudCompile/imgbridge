@@ -1,0 +1,377 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Universal Image URL</title>
+  <meta name="description" content="Turn any OpenAI-compatible /images/generations API into a directly embeddable image URL." />
+  <meta name="robots" content="noindex" />
+  <style>
+    :root {
+      --bg: #0b0d12;
+      --bg-elev: #14171f;
+      --bg-soft: #1a1e29;
+      --border: #262b38;
+      --text: #e6e8ee;
+      --text-dim: #9aa0ad;
+      --text-faint: #6b7280;
+      --accent: #7c5cff;
+      --accent-soft: rgba(124, 92, 255, 0.14);
+      --ok: #34d399;
+      --warn: #f59e0b;
+      --err: #f87171;
+      --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
+      --sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, Inter, "Helvetica Neue", Arial, sans-serif;
+    }
+    * { box-sizing: border-box; }
+    html, body { margin: 0; padding: 0; background: var(--bg); color: var(--text); font-family: var(--sans); line-height: 1.6; }
+    body { min-height: 100vh; }
+    a { color: var(--accent); text-decoration: none; }
+    a:hover { text-decoration: underline; }
+    code, pre { font-family: var(--mono); font-size: 0.875em; }
+    .wrap { max-width: 880px; margin: 0 auto; padding: 56px 24px 96px; }
+
+    header.hero { padding: 32px 0 24px; border-bottom: 1px solid var(--border); margin-bottom: 32px; }
+    .eyebrow { color: var(--accent); font-size: 0.78rem; letter-spacing: 0.14em; text-transform: uppercase; font-weight: 600; }
+    h1 { font-size: 2.4rem; line-height: 1.15; margin: 10px 0 12px; letter-spacing: -0.02em; }
+    h1 .accent { color: var(--accent); }
+    .lead { font-size: 1.1rem; color: var(--text-dim); max-width: 64ch; }
+
+    section { margin: 48px 0; }
+    h2 { font-size: 1.35rem; margin: 0 0 16px; letter-spacing: -0.01em; }
+    h3 { font-size: 1.05rem; margin: 24px 0 8px; color: var(--text); }
+    p { color: var(--text-dim); margin: 0 0 12px; }
+    ul, ol { color: var(--text-dim); padding-left: 1.25em; }
+    li { margin: 6px 0; }
+
+    .card { background: var(--bg-elev); border: 1px solid var(--border); border-radius: 12px; padding: 22px 22px; margin: 16px 0; }
+    pre { background: var(--bg-soft); border: 1px solid var(--border); border-radius: 8px; padding: 14px 16px; overflow-x: auto; margin: 12px 0; color: var(--text); }
+    code.inline { background: var(--bg-soft); border: 1px solid var(--border); padding: 1px 6px; border-radius: 4px; color: var(--text); }
+
+    table { width: 100%; border-collapse: collapse; margin: 12px 0; font-size: 0.92rem; }
+    th, td { text-align: left; padding: 9px 12px; border-bottom: 1px solid var(--border); vertical-align: top; }
+    th { color: var(--text); font-weight: 600; background: var(--bg-soft); }
+    td { color: var(--text-dim); }
+    td code { color: var(--accent); }
+
+    /* Builder */
+    .builder { display: grid; grid-template-columns: 1fr; gap: 14px; }
+    .builder .row { display: grid; grid-template-columns: 130px 1fr; gap: 12px; align-items: center; }
+    .builder label { color: var(--text-dim); font-size: 0.9rem; font-weight: 500; }
+    .builder input, .builder select {
+      width: 100%; background: var(--bg-soft); border: 1px solid var(--border); color: var(--text);
+      padding: 9px 12px; border-radius: 8px; font-family: var(--mono); font-size: 0.88rem; outline: none;
+    }
+    .builder input:focus, .builder select:focus { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+    .builder .row-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+    .builder .row-2 > div { display: grid; grid-template-columns: 70px 1fr; gap: 10px; align-items: center; }
+    .builder .row-2 label { font-size: 0.85rem; }
+    .builder-hint { color: var(--text-faint); font-size: 0.78rem; margin-top: -4px; }
+    .builder .actions { display: flex; gap: 10px; margin-top: 4px; flex-wrap: wrap; }
+    button.btn {
+      background: var(--accent); color: white; border: none; padding: 10px 18px; border-radius: 8px;
+      font-weight: 600; cursor: pointer; font-size: 0.9rem; transition: transform 0.06s ease, opacity 0.2s;
+    }
+    button.btn:hover { opacity: 0.92; }
+    button.btn:active { transform: translateY(1px); }
+    button.btn.ghost { background: transparent; color: var(--text-dim); border: 1px solid var(--border); }
+    .copy-state { color: var(--ok); font-size: 0.85rem; opacity: 0; transition: opacity 0.2s; align-self: center; }
+    .copy-state.show { opacity: 1; }
+
+    .out-label { color: var(--text-dim); font-size: 0.82rem; text-transform: uppercase; letter-spacing: 0.08em; margin: 18px 0 6px; }
+    .out-url {
+      background: var(--bg-soft); border: 1px solid var(--border); border-radius: 8px; padding: 12px 14px;
+      font-family: var(--mono); font-size: 0.85rem; color: var(--text); word-break: break-all; min-height: 44px;
+    }
+    .out-url.empty { color: var(--text-faint); font-style: italic; }
+    .preview-wrap { margin-top: 14px; }
+    .preview-wrap img { max-width: 100%; max-height: 360px; border-radius: 8px; border: 1px solid var(--border); display: block; background: var(--bg-soft); }
+    .preview-empty { color: var(--text-faint); font-size: 0.85rem; padding: 18px; text-align: center; border: 1px dashed var(--border); border-radius: 8px; }
+
+    .pill { display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: 0.75rem; font-weight: 600; }
+    .pill.ok { background: rgba(52, 211, 153, 0.14); color: var(--ok); }
+    .pill.warn { background: rgba(245, 158, 11, 0.14); color: var(--warn); }
+    .pill.err { background: rgba(248, 113, 113, 0.14); color: var(--err); }
+
+    .footer { margin-top: 64px; padding-top: 24px; border-top: 1px solid var(--border); color: var(--text-faint); font-size: 0.85rem; }
+    .footer a { color: var(--text-dim); }
+
+    @media (max-width: 640px) {
+      .builder .row { grid-template-columns: 1fr; gap: 4px; }
+      .builder .row-2 > div { grid-template-columns: 70px 1fr; }
+      h1 { font-size: 1.9rem; }
+    }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <header class="hero">
+      <div class="eyebrow">OpenAI-compatible image proxy</div>
+      <h1>Universal <span class="accent">Image URL</span></h1>
+      <p class="lead">
+        Turn any OpenAI-compatible <code class="inline">/images/generations</code> API into a directly
+        embeddable image URL. The LLM can emit
+        <code class="inline">&lt;img src="https://DOMAIN/image/..."&gt;</code>
+        with no client-side JavaScript and no separate image-generation workflow.
+      </p>
+    </header>
+
+    <section>
+      <h2>What it does</h2>
+      <p>
+        Universal Image URL is a stateless proxy that accepts a single <code class="inline">GET /image/{prompt}</code>
+        request, performs an SSRF-safe <code class="inline">POST {api}/images/generations</code> call upstream
+        with your API key, then proxies the returned image bytes straight back to the client with the correct
+        <code class="inline">Content-Type</code>. The result is a URL that behaves like a real image — perfect
+        for AI chat front-ends such as Lumiverse or SillyTavern that only know how to render
+        <code class="inline">&lt;img&gt;</code> tags.
+      </p>
+      <p>
+        Both upstream response shapes are supported: <code class="inline">data[0].url</code> (the proxy fetches
+        and re-serves the bytes) and <code class="inline">data[0].b64_json</code> (the proxy decodes and serves
+        the bytes). The proxy is suitable for Vercel's free tier — there is no database, no account system, and
+        no stored credentials. Each request is fully self-contained.
+      </p>
+    </section>
+
+    <section>
+      <h2>URL format</h2>
+      <pre>GET https://DOMAIN/image/{prompt}?api={api_base}&key={api_key}&model={model}&width={w}&height={h}&quality={q}&seed={s}&image={ref}</pre>
+      <p>Example:</p>
+      <pre>https://DOMAIN/image/a%20cat%20in%20space?api=https%3A%2F%2Fexample.com%2Fv1&amp;model=my-model&amp;key=sk-xxx&amp;width=1024&amp;height=1024</pre>
+      <p>Use it directly:</p>
+      <pre>&lt;img src="https://DOMAIN/image/a%20cat%20in%20space?api=...&amp;model=...&amp;key=...&amp;width=1024&amp;height=1024" /&gt;</pre>
+    </section>
+
+    <section>
+      <h2>Parameters</h2>
+      <table>
+        <thead>
+          <tr><th>Param</th><th>Required</th><th>Description</th></tr>
+        </thead>
+        <tbody>
+          <tr><td><code>prompt</code></td><td><span class="pill err">required</span></td><td>Path segment, URL-encoded. The text prompt for image generation.</td></tr>
+          <tr><td><code>api</code></td><td><span class="pill err">required</span></td><td>OpenAI-compatible API base URL (e.g. <code>https://provider.com/v1</code>). Must be <code>http(s)</code>.</td></tr>
+          <tr><td><code>key</code></td><td><span class="pill err">required</span></td><td>API key. Forwarded upstream as <code>Authorization: Bearer {key}</code>. Never stored.</td></tr>
+          <tr><td><code>model</code></td><td>optional</td><td>Model name to pass upstream.</td></tr>
+          <tr><td><code>width</code></td><td>optional</td><td>Image width in pixels. Default <code>1024</code>. Min 64, max 4096.</td></tr>
+          <tr><td><code>height</code></td><td>optional</td><td>Image height in pixels. Default <code>1024</code>. Min 64, max 4096.</td></tr>
+          <tr><td><code>quality</code></td><td>optional</td><td>Upstream quality hint (e.g. <code>standard</code>, <code>hd</code>).</td></tr>
+          <tr><td><code>seed</code></td><td>optional</td><td>Non-negative integer seed for reproducibility, if the upstream supports it.</td></tr>
+          <tr><td><code>image</code></td><td>optional</td><td>Reference image(s). Pipe-separated, e.g. <code>https://a.png|https://b.png</code>. Max 5 URLs.</td></tr>
+        </tbody>
+      </table>
+      <p>
+        <code>width</code> and <code>height</code> are combined into a single <code class="inline">size</code>
+        field sent upstream (e.g. <code>1024x1024</code>). Only OpenAI-compatible
+        <code>/images/generations</code> parameters are sent — no Pollinations-specific fields.
+      </p>
+    </section>
+
+    <section>
+      <h2>Try it — URL builder</h2>
+      <p>
+        This builder runs entirely in your browser. Your API key never leaves your machine — it is just
+        embedded into the generated URL so you can copy it. Do not share the generated URL publicly.
+      </p>
+      <div class="card builder">
+        <div class="row">
+          <label for="b-api">API base URL</label>
+          <input id="b-api" type="text" placeholder="https://provider.com/v1" spellcheck="false" />
+        </div>
+        <div class="row">
+          <label for="b-key">API key</label>
+          <input id="b-key" type="password" placeholder="sk-..." spellcheck="false" autocomplete="off" />
+        </div>
+        <div class="row">
+          <label for="b-model">Model</label>
+          <input id="b-model" type="text" placeholder="dall-e-3" spellcheck="false" />
+        </div>
+        <div class="row">
+          <label for="b-prompt">Prompt</label>
+          <input id="b-prompt" type="text" placeholder="a cat in space, cinematic, 4k" spellcheck="false" />
+        </div>
+        <div class="row-2">
+          <div>
+            <label for="b-width">Width</label>
+            <input id="b-width" type="number" placeholder="1024" min="64" max="4096" />
+          </div>
+          <div>
+            <label for="b-height">Height</label>
+            <input id="b-height" type="number" placeholder="1024" min="64" max="4096" />
+          </div>
+        </div>
+        <div class="builder-hint">
+          Width / height default to 1024 if blank. They are sent upstream as a single
+          <code class="inline">size</code> field.
+        </div>
+        <div class="actions">
+          <button class="btn" id="b-copy">Copy URL</button>
+          <button class="btn ghost" id="b-preview">Preview image</button>
+          <span class="copy-state" id="b-copied">Copied!</span>
+        </div>
+
+        <div class="out-label">Generated URL</div>
+        <div class="out-url empty" id="b-out">Fill in the fields above to generate a URL…</div>
+
+        <div class="out-label">&lt;img&gt; snippet</div>
+        <pre id="b-img" style="white-space: pre-wrap; word-break: break-all; color: var(--text-faint);">&lt;img src="..." alt="generated" /&gt;</pre>
+
+        <div class="preview-wrap" id="b-preview-wrap" style="display:none;">
+          <div class="out-label">Preview</div>
+          <img id="b-preview-img" alt="preview" />
+        </div>
+        <div class="preview-empty" id="b-preview-empty">Preview will appear here.</div>
+      </div>
+    </section>
+
+    <section>
+      <h2>Behavior notes</h2>
+      <h3>OpenAI-compatible requirement</h3>
+      <p>
+        Only upstream APIs that accept <code class="inline">POST {api}/images/generations</code> with an
+        OpenAI-shaped JSON body and Bearer auth are supported. This proxy does not implement
+        <code class="inline">/chat/completions</code>, <code class="inline">/images/edits</code>,
+        <code class="inline">/responses</code>, video generation, or streaming.
+      </p>
+      <h3>Reference images</h3>
+      <p>
+        The <code class="inline">image</code> parameter accepts pipe-separated URLs. These are forwarded
+        upstream as both <code class="inline">image</code> (single) and <code class="inline">images</code>
+        (array) extension fields. Because OpenAI's stock <code class="inline">/images/generations</code>
+        endpoint does not accept reference images, an upstream that rejects unknown fields will return an
+        error — the proxy surfaces that as a <code class="inline">502</code> with a sanitized message
+        rather than silently doing the wrong thing.
+      </p>
+      <h3>SSRF protection</h3>
+      <p>
+        The <code class="inline">api</code> parameter controls an outbound server-side request, so it is
+        aggressively validated. The proxy rejects non-<code>http(s)</code> schemes, resolves DNS, and
+        blocks loopback, private, link-local, CGNAT, cloud-metadata, and other reserved destinations for
+        both IPv4 and IPv6 (including IPv4-mapped IPv6). Redirects are followed manually, and each hop is
+        re-validated. Authorization is dropped on cross-origin redirects.
+      </p>
+      <h3>API key behavior</h3>
+      <p>
+        <span class="pill ok">no storage</span>
+        The API key is intentionally part of the URL because the goal is to produce self-contained image
+        URLs. The key is only ever forwarded to the specified upstream API. It is never stored, never
+        logged in full, never placed in response headers, and never persisted to a database or KV store.
+        Treat generated URLs as secrets.
+      </p>
+    </section>
+
+    <section>
+      <h2>Error codes</h2>
+      <table>
+        <thead><tr><th>Code</th><th>Meaning</th></tr></thead>
+        <tbody>
+          <tr><td>400</td><td>Missing/invalid prompt, api, key, dimensions, seed, or reference images.</td></tr>
+          <tr><td>401</td><td>Upstream authentication failure (bad key).</td></tr>
+          <tr><td>403</td><td>Upstream authorization failure.</td></tr>
+          <tr><td>429</td><td>Upstream rate limit hit.</td></tr>
+          <tr><td>502</td><td>Upstream generation failure, bad JSON, or no image data.</td></tr>
+          <tr><td>504</td><td>Upstream timeout or connection failure.</td></tr>
+        </tbody>
+      </table>
+      <p>Stack traces and raw upstream error bodies are never exposed. Upstream error text is sanitized before being returned.</p>
+    </section>
+
+    <div class="footer">
+      Universal Image URL — stateless, Vercel-free-tier friendly, OpenAI-compatible image proxy.
+    </div>
+  </div>
+
+  <script>
+    (function () {
+      var $ = function (id) { return document.getElementById(id); };
+      var fields = ['b-api', 'b-key', 'b-model', 'b-prompt', 'b-width', 'b-height'];
+
+      function val(id) {
+        var el = $(id);
+        return el ? (el.value || '').trim() : '';
+      }
+
+      function buildUrl() {
+        var api = val('b-api');
+        var key = val('b-key');
+        var model = val('b-model');
+        var prompt = val('b-prompt');
+        var width = val('b-width');
+        var height = val('b-height');
+
+        var out = $('b-out');
+        var img = $('b-img');
+
+        if (!api || !key || !prompt) {
+          out.className = 'out-url empty';
+          out.textContent = 'Fill in API base, API key, and prompt to generate a URL…';
+          img.textContent = '<img src="..." alt="generated" />';
+          return null;
+        }
+
+        var here = window.location.origin;
+        var url = here + '/image/' + encodeURIComponent(prompt);
+        var params = [];
+        params.push('api=' + encodeURIComponent(api));
+        params.push('key=' + encodeURIComponent(key));
+        if (model) params.push('model=' + encodeURIComponent(model));
+        if (width) params.push('width=' + encodeURIComponent(width));
+        if (height) params.push('height=' + encodeURIComponent(height));
+        url += '?' + params.join('&');
+
+        out.className = 'out-url';
+        out.textContent = url;
+        img.textContent = '<img src="' + url + '" alt="generated" />';
+        return url;
+      }
+
+      fields.forEach(function (id) {
+        $(id).addEventListener('input', buildUrl);
+      });
+
+      $('b-copy').addEventListener('click', function () {
+        var url = buildUrl();
+        if (!url) return;
+        navigator.clipboard.writeText(url).then(function () {
+          var s = $('b-copied');
+          s.classList.add('show');
+          setTimeout(function () { s.classList.remove('show'); }, 1400);
+        }).catch(function () {
+          // Fallback for older browsers.
+          var ta = document.createElement('textarea');
+          ta.value = url;
+          document.body.appendChild(ta);
+          ta.select();
+          try { document.execCommand('copy'); } catch (e) {}
+          document.body.removeChild(ta);
+          var s = $('b-copied');
+          s.classList.add('show');
+          setTimeout(function () { s.classList.remove('show'); }, 1400);
+        });
+      });
+
+      $('b-preview').addEventListener('click', function () {
+        var url = buildUrl();
+        if (!url) return;
+        var wrap = $('b-preview-wrap');
+        var empty = $('b-preview-empty');
+        var img = $('b-preview-img');
+        wrap.style.display = 'block';
+        empty.style.display = 'none';
+        img.onerror = function () {
+          empty.style.display = 'block';
+          empty.textContent = 'Preview failed — check the URL, the upstream API, or your key.';
+          wrap.style.display = 'none';
+        };
+        img.onload = function () {
+          empty.style.display = 'none';
+        };
+        img.src = url;
+      });
+
+      buildUrl();
+    })();
+  </script>
+</body>
+</html>

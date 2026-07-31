@@ -1,0 +1,15 @@
+{
+  "name": "universal-image-url",
+  "version": "1.0.0",
+  "description": "Turn any OpenAI-compatible /images/generations API into a directly embeddable image URL.",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=18"
+  },
+  "scripts": {
+    "test": "node --test \"test/**/*.test.js\"",
+    "dev": "vercel dev"
+  },
+  "license": "MIT"
+}
