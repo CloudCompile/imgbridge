@@ -310,7 +310,8 @@ export function buildRequestBody(params) {
 
 /** Parse and validate all incoming parameters. Throws SafeError on bad input. */
 export function parseRequest(url) {
-  if (url.length > LIMITS.MAX_URL_LEN) {
+  const urlString = (url.pathname || '') + (url.search || '');
+  if (urlString.length > LIMITS.MAX_URL_LEN) {
     throw new SafeError(400, 'URL too long');
   }
   const path = url.pathname || '';
@@ -386,11 +387,34 @@ export function buildUpstreamUrl(apiUrl) {
 }
 
 // ------------------------------------------------------------
-// Main handler — Web-standard (Request) -> Response.
+// Main handler — Node.js (req, res) style for maximum Vercel
+// compatibility. All request/response logic stays in the pure
+// helpers above so they remain unit-testable.
 // ------------------------------------------------------------
-export default async function handler(req) {
+
+function sendError(res, status, message) {
+  if (res.headersSent) return;
+  res.writeHead(status, {
+    'Content-Type': 'application/json; charset=utf-8',
+    'Cache-Control': 'no-store',
+    'X-Content-Type-Options': 'nosniff',
+  });
+  res.end(JSON.stringify({ error: { code: status, message } }));
+}
+
+function sendImage(res, status, buf, contentType) {
+  res.writeHead(status, {
+    'Content-Type': contentType,
+    'Content-Length': buf.length,
+    'Cache-Control': 'public, max-age=3600, s-maxage=86400, immutable',
+    'X-Content-Type-Options': 'nosniff',
+  });
+  res.end(buf);
+}
+
+export default async function handler(req, res) {
   try {
-    const url = new URL(req.url);
+    const url = new URL(req.url, 'http://localhost');
     const params = parseRequest(url);
     const upstreamUrl = buildUpstreamUrl(params.apiUrl);
     const body = buildRequestBody(params);
@@ -407,33 +431,30 @@ export default async function handler(req) {
         body: JSON.stringify(body),
       });
     } catch (e) {
-      if (e instanceof SsrfError) {
-        return errorResponse(e.status, e.message);
+      if (e instanceof SsrfError || e instanceof SafeError) {
+        return sendError(res, e.status, e.message);
       }
-      if (e instanceof SafeError) {
-        return errorResponse(e.status, e.message);
-      }
-      return errorResponse(504, 'Upstream connection failed');
+      return sendError(res, 504, 'Upstream connection failed');
     }
 
-    if (upstreamRes.status === 401) return errorResponse(401, 'Upstream authentication failed');
-    if (upstreamRes.status === 403) return errorResponse(403, 'Upstream authorization failed');
-    if (upstreamRes.status === 429) return errorResponse(429, 'Upstream rate limit');
-    if (upstreamRes.status >= 500) return errorResponse(502, 'Upstream server error');
+    if (upstreamRes.status === 401) return sendError(res, 401, 'Upstream authentication failed');
+    if (upstreamRes.status === 403) return sendError(res, 403, 'Upstream authorization failed');
+    if (upstreamRes.status === 429) return sendError(res, 429, 'Upstream rate limit');
+    if (upstreamRes.status >= 500) return sendError(res, 502, 'Upstream server error');
     if (!upstreamRes.ok) {
       const txt = await upstreamRes.text().catch(() => '');
-      return errorResponse(502, sanitizeUpstreamError(txt) || 'Upstream rejected request');
+      return sendError(res, 502, sanitizeUpstreamError(txt) || 'Upstream rejected request');
     }
 
     let json;
     try {
       json = await upstreamRes.json();
     } catch {
-      return errorResponse(502, 'Upstream returned non-JSON response');
+      return sendError(res, 502, 'Upstream returned non-JSON response');
     }
     const item = json && Array.isArray(json.data) && json.data[0] ? json.data[0] : null;
     if (!item) {
-      return errorResponse(502, 'Upstream returned no image data');
+      return sendError(res, 502, 'Upstream returned no image data');
     }
 
     // Case A: data[0].url — fetch & proxy the image bytes.
@@ -443,24 +464,17 @@ export default async function handler(req) {
         imgRes = await safeFetch(item.url, { method: 'GET' });
       } catch (e) {
         if (e instanceof SsrfError) {
-          return errorResponse(502, 'Image URL blocked by SSRF protection');
+          return sendError(res, 502, 'Image URL blocked by SSRF protection');
         }
-        return errorResponse(502, 'Failed to fetch generated image');
+        return sendError(res, 502, 'Failed to fetch generated image');
       }
       if (!imgRes.ok) {
-        return errorResponse(502, `Image fetch failed (${imgRes.status})`);
+        return sendError(res, 502, `Image fetch failed (${imgRes.status})`);
       }
       const buf = Buffer.from(await imgRes.arrayBuffer());
       const contentType = (imgRes.headers.get('content-type') || '').split(';')[0].trim()
         || detectMime(buf) || 'image/png';
-      return new Response(buf, {
-        status: 200,
-        headers: {
-          'Content-Type': contentType,
-          'Cache-Control': 'public, max-age=3600, s-maxage=86400, immutable',
-          'X-Content-Type-Options': 'nosniff',
-        },
-      });
+      return sendImage(res, 200, buf, contentType);
     }
 
     // Case B: data[0].b64_json — decode & return.
@@ -469,28 +483,24 @@ export default async function handler(req) {
       try {
         buf = Buffer.from(item.b64_json, 'base64');
       } catch {
-        return errorResponse(502, 'Failed to decode base64 image');
+        return sendError(res, 502, 'Failed to decode base64 image');
       }
       const contentType = (item.content_type || item.mime_type || '').split(';')[0].trim()
         || detectMime(buf) || 'image/png';
-      return new Response(buf, {
-        status: 200,
-        headers: {
-          'Content-Type': contentType,
-          'Cache-Control': 'public, max-age=3600, s-maxage=86400, immutable',
-          'X-Content-Type-Options': 'nosniff',
-        },
-      });
+      return sendImage(res, 200, buf, contentType);
     }
 
-    return errorResponse(502, 'Upstream returned no usable image');
+    return sendError(res, 502, 'Upstream returned no usable image');
   } catch (e) {
     if (e instanceof SafeError) {
-      return errorResponse(e.status, e.message);
+      return sendError(res, e.status, e.message);
     }
     // Never leak stack traces or internals.
-    return errorResponse(500, 'Internal error');
+    return sendError(res, 500, 'Internal error');
   }
 }
 
-export { errorResponse, sanitizeUpstreamError, detectMime, LIMITS, SafeError, SsrfError };
+// errorResponse (defined above) is retained for backward-compat with
+// tests/consumers that imported it; the handler itself uses sendError/sendImage.
+
+export { errorResponse, sendError, sendImage, sanitizeUpstreamError, detectMime, LIMITS, SafeError, SsrfError };

@@ -137,26 +137,72 @@ const JPEG_MAGIC = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 
 // ------------------------------------------------------------
 // Helpers
 // ------------------------------------------------------------
-function makeReq(path) {
+function makeMockReq(path) {
   const u = new URL(path, 'https://universal-image-url.test');
-  return new Request(u.toString(), { method: 'GET' });
+  return { url: u.toString().replace('https://universal-image-url.test', ''), method: 'GET' };
+}
+
+function makeMockRes() {
+  const state = {
+    statusCode: null,
+    headers: {},
+    body: Buffer.alloc(0),
+    headersSent: false,
+    ended: false,
+  };
+  const res = {
+    get headersSent() { return state.headersSent; },
+    get statusCode() { return state.statusCode; },
+    writeHead(status, headers = {}) {
+      state.statusCode = status;
+      state.headers = { ...state.headers, ...headers };
+      state.headersSent = true;
+    },
+    setHeader(key, value) { state.headers[key] = value; },
+    getHeader(key) { return state.headers[key]; },
+    end(body) {
+      if (body !== undefined) {
+        state.body = Buffer.isBuffer(body) ? body : Buffer.from(String(body));
+      }
+      state.ended = true;
+    },
+    _state: state,
+  };
+  return res;
 }
 
 async function callHandler(path) {
-  const res = await handler(makeReq(path));
-  const buf = Buffer.from(await res.arrayBuffer());
+  const req = makeMockReq(path);
+  const res = makeMockRes();
+  await handler(req, res);
+  const buf = res._state.body;
   // latin1 preserves bytes 1:1 — safe for binary comparison AND for ASCII text searches.
   const body = buf.toString('latin1');
+  const headersProxy = {
+    get: (k) => {
+      const lower = (k || '').toLowerCase();
+      const found = Object.entries(res._state.headers)
+        .find(([key]) => key.toLowerCase() === lower);
+      return found ? found[1] : null;
+    },
+  };
   let json = null;
   let text = null;
-  const ct = res.headers.get('content-type') || '';
+  const ct = res._state.headers['Content-Type'] || '';
   if (ct.includes('application/json')) {
     text = buf.toString('utf8');
     try { json = JSON.parse(text); } catch {}
   } else {
     text = buf.toString('utf8');
   }
-  return { status: res.status, headers: res.headers, body, buffer: buf, text, json };
+  return {
+    status: res._state.statusCode,
+    headers: headersProxy,
+    body,
+    buffer: buf,
+    text,
+    json,
+  };
 }
 
 // ============================================================
