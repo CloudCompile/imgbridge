@@ -1,5 +1,5 @@
 {
-  "name": "universal-image-url",
+  "name": "imgbridge",
   "version": "1.0.0",
   "description": "Turn any OpenAI-compatible /images/generations API into a directly embeddable image URL.",
   "private": true,

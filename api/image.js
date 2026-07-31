@@ -1,5 +1,5 @@
 // ============================================================
-// Universal Image URL — /image/{prompt}
+// imgbridge — /image/{prompt}
 // ------------------------------------------------------------
 // Translates a GET /image/{prompt}?... request into an
 // OpenAI-compatible POST {api}/images/generations call, then
@@ -130,12 +130,12 @@ export function isPrivateHost(host) {
  * Resolves hostname and rejects if any resolved IP is private/internal.
  * Throws SsrfError on unsafe or unresolvable hosts.
  *
- * NOTE: process.env.UNIVERSAL_IMAGE_URL_ALLOW_LOCALHOST is a TEST-ONLY
+ * NOTE: process.env.IMGBRIDGE_ALLOW_LOCALHOST is a TEST-ONLY
  * escape hatch that bypasses SSRF checks so the test suite can use a
  * local mock upstream. It must NEVER be set in production.
  */
 export async function assertPublicHost(hostname) {
-  if (process.env.UNIVERSAL_IMAGE_URL_ALLOW_LOCALHOST === '1') {
+  if (process.env.IMGBRIDGE_ALLOW_LOCALHOST === '1') {
     return;
   }
   if (isPrivateHost(hostname)) {

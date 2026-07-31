@@ -1,4 +1,4 @@
-# Universal Image URL
+# imgbridge
 
 Turn any OpenAI-compatible `/images/generations` API into a directly embeddable image URL. Designed for AI chat front-ends (Lumiverse, SillyTavern, etc.) that only know how to render `<img>` tags — the LLM can emit `<img src="https://DOMAIN/image/...">` with no client-side JavaScript and no separate image-generation workflow.
 

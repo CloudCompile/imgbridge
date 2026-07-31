@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Universal Image URL</title>
+  <title>imgbridge</title>
   <meta name="description" content="Turn any OpenAI-compatible /images/generations API into a directly embeddable image URL." />
   <meta name="robots" content="noindex" />
   <style>
@@ -107,7 +107,7 @@
   <div class="wrap">
     <header class="hero">
       <div class="eyebrow">OpenAI-compatible image proxy</div>
-      <h1>Universal <span class="accent">Image URL</span></h1>
+      <h1>img<span class="accent">bridge</span></h1>
       <p class="lead">
         Turn any OpenAI-compatible <code class="inline">/images/generations</code> API into a directly
         embeddable image URL. The LLM can emit
@@ -119,7 +119,7 @@
     <section>
       <h2>What it does</h2>
       <p>
-        Universal Image URL is a stateless proxy that accepts a single <code class="inline">GET /image/{prompt}</code>
+        imgbridge is a stateless proxy that accepts a single <code class="inline">GET /image/{prompt}</code>
         request, performs an SSRF-safe <code class="inline">POST {api}/images/generations</code> call upstream
         with your API key, then proxies the returned image bytes straight back to the client with the correct
         <code class="inline">Content-Type</code>. The result is a URL that behaves like a real image — perfect
@@ -278,7 +278,7 @@
     </section>
 
     <div class="footer">
-      Universal Image URL — stateless, Vercel-free-tier friendly, OpenAI-compatible image proxy.
+      imgbridge — stateless, Vercel-free-tier friendly, OpenAI-compatible image proxy.
     </div>
   </div>
 

@@ -1,5 +1,5 @@
 // ============================================================
-// Universal Image URL — test suite
+// imgbridge — test suite
 // ------------------------------------------------------------
 // Uses Node's built-in `node:test` runner. The mock upstream
 // is a local HTTP server, so NO real API keys are used and NO
@@ -118,7 +118,7 @@ after(async () => {
 beforeEach(() => {
   // Allow the mock upstream (which runs on 127.0.0.1) for tests that use it.
   // SSRF-specific tests delete this env var to re-enable protection.
-  process.env.UNIVERSAL_IMAGE_URL_ALLOW_LOCALHOST = '1';
+  process.env.IMGBRIDGE_ALLOW_LOCALHOST = '1';
   MOCK_STATE.status = 200;
   MOCK_STATE.response = { data: [{ url: null, b64_json: null }] };
   MOCK_STATE.delayMs = 0;
@@ -138,8 +138,8 @@ const JPEG_MAGIC = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 
 // Helpers
 // ------------------------------------------------------------
 function makeMockReq(path) {
-  const u = new URL(path, 'https://universal-image-url.test');
-  return { url: u.toString().replace('https://universal-image-url.test', ''), method: 'GET' };
+  const u = new URL(path, 'https://imgbridge.test');
+  return { url: u.toString().replace('https://imgbridge.test', ''), method: 'GET' };
 }
 
 function makeMockRes() {
@@ -369,7 +369,7 @@ describe('SSRF protection', () => {
   // bypass env var so mock-server tests work — we delete it here so SSRF
   // tests actually verify the protection).
   beforeEach(() => {
-    delete process.env.UNIVERSAL_IMAGE_URL_ALLOW_LOCALHOST;
+    delete process.env.IMGBRIDGE_ALLOW_LOCALHOST;
   });
 
   test('isPrivateHost: localhost', () => {
@@ -448,7 +448,7 @@ describe('SSRF protection', () => {
 
   test('safeFetch follows same-origin redirect & re-validates', async () => {
     // Re-enable localhost bypass for this test (uses the mock server).
-    process.env.UNIVERSAL_IMAGE_URL_ALLOW_LOCALHOST = '1';
+    process.env.IMGBRIDGE_ALLOW_LOCALHOST = '1';
     // Mock server's /redirect/0 path returns 302 to /redirect/1, which returns 200 with our JSON.
     // Then the actual /v1/images/generations handler returns a b64_json image.
     MOCK_STATE.redirectChain = ['/redirect/1', '/v1/images/generations'];
