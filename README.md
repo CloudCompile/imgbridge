@@ -2,7 +2,7 @@
 
 Turn any OpenAI-compatible `/images/generations` API into a directly embeddable image URL. Designed for AI chat front-ends (Lumiverse, SillyTavern, etc.) that only know how to render `<img>` tags — the LLM can emit `<img src="https://DOMAIN/image/...">` with no client-side JavaScript and no separate image-generation workflow.
 
-Stateless. No database. No credential storage. Vercel-free-tier friendly.
+Stateless. No database. No credential storage. Runs as a single Rust binary.
 
 ---
 
@@ -109,41 +109,46 @@ Treat generated URLs as secrets.
 
 Stack traces and raw upstream error bodies are never exposed. Upstream error text is sanitized (tokens stripped, length capped) before being returned.
 
-## Vercel deployment
+## Running the service
 
-This project is designed to deploy on Vercel with zero configuration.
-
-1. Push the repository to GitHub.
-2. Import the repo into Vercel.
-3. Deploy — no environment variables required (the app is stateless).
-
-The `vercel.json` configures:
-
-- Function `maxDuration: 60` (within Vercel Hobby tier limits).
-- A rewrite from `/image/(.*)` to the serverless function at `/api/image`.
-- Static serving of `public/index.html` at `/`.
-
-To deploy via the Vercel CLI:
+The service is a single Rust binary built with Axum and Tokio.
 
 ```bash
-vercel --prod
+cargo run --release
 ```
+
+It listens on `0.0.0.0:3000` by default. Set `PORT` to change the port.
+
+Environment variables:
+
+- `PORT` — port to listen on (default `3000`).
+- `IMGBRIDGE_ALLOW_LOCALHOST=1` — test-only escape hatch that disables SSRF protection. Never set this in production.
+
+### Docker
+
+```bash
+docker build -t imgbridge .
+docker run --rm -p 3000:3000 imgbridge
+```
+
+The image is self-contained and can be deployed to any container host. No database or other services are required.
 
 ## Local development
 
 ```bash
-npm install        # no runtime deps, but ensures Node version is OK
-npm test           # run the test suite (mocked upstream, no real API keys)
-npx vercel dev     # local dev server on http://localhost:3000
+cargo fmt --check
+cargo clippy --all-targets -- -D warnings
+cargo test
+cargo run --release
 ```
 
 ## Testing
 
 ```bash
-npm test
+cargo test --all-targets
 ```
 
-The test suite uses Node's built-in `node:test` runner and a local mock HTTP server. **No real API keys are used.** No real upstream providers are contacted. The tests cover:
+The test suite uses a local mock HTTP server. **No real API keys are used.** No real upstream providers are contacted. The tests cover:
 
 - URL parsing & prompt decoding (URL-encoded, UTF-8)
 - API URL validation (scheme rejection: `javascript:`, `file:`, `data:`, `ftp:`)
@@ -164,7 +169,7 @@ The test suite uses Node's built-in `node:test` runner and a local mock HTTP ser
 
 - This proxy only supports `/images/generations`. It does **not** implement `/images/edits`. Reference images are forwarded as extension fields and may be rejected by upstreams that don't support them.
 - The API key is part of the URL. If the URL leaks (e.g. via browser history, server logs, referrer headers), the key leaks with it. Treat generated URLs as secrets.
-- Vercel Hobby functions have a 60-second timeout. Very slow upstreams may hit this limit and return `504`.
+- Upstream requests time out after 55 seconds and return `504`.
 - The proxy follows up to 4 redirects when fetching the upstream URL or the returned image URL.
 
 ## License
