@@ -30,6 +30,7 @@ const MAX_SEED: f64 = 9_007_199_254_740_991.0;
 pub struct ApiError {
     pub status: u16,
     pub message: String,
+    pub ssrf: bool,
 }
 
 impl ApiError {
@@ -37,8 +38,24 @@ impl ApiError {
         Self {
             status,
             message: message.into(),
+            ssrf: false,
         }
     }
+
+    pub fn ssrf(message: impl Into<String>) -> Self {
+        Self {
+            status: 400,
+            message: message.into(),
+            ssrf: true,
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct FetchedResponse {
+    pub status: u16,
+    pub headers: HeaderMap,
+    pub body: Vec<u8>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -293,6 +310,12 @@ fn is_private_ipv6(ip: Ipv6Addr) -> bool {
     if segments[0] & 0xffc0 == 0xfe80 {
         return true;
     }
+    if segments[0] == 0x2002 {
+        return true;
+    }
+    if segments[0] == 0x0064 && segments[1] == 0xff9b {
+        return true;
+    }
     if let Some(mapped) = ip.to_ipv4_mapped() {
         return is_private_ipv4(mapped);
     }
@@ -329,21 +352,21 @@ pub async fn assert_public_host(host: &str, allow_localhost: bool) -> Result<(),
         return Ok(());
     }
     if is_private_host(host) {
-        return Err(ApiError::new(400, "Blocked private/internal host"));
+        return Err(ApiError::ssrf("Blocked private/internal host"));
     }
     let lookup_host = host.trim_start_matches('[').trim_end_matches(']');
     let resolved = tokio::net::lookup_host((lookup_host, 0))
         .await
-        .map_err(|_| ApiError::new(400, "DNS resolution failed"))?;
+        .map_err(|_| ApiError::ssrf("DNS resolution failed"))?;
     let mut found = false;
     for address in resolved {
         found = true;
         if is_private_host(&address.ip().to_string()) {
-            return Err(ApiError::new(400, "Resolved to private/internal address"));
+            return Err(ApiError::ssrf("Resolved to private/internal address"));
         }
     }
     if !found {
-        return Err(ApiError::new(400, "DNS returned no results"));
+        return Err(ApiError::ssrf("DNS returned no results"));
     }
     Ok(())
 }
@@ -358,29 +381,40 @@ pub async fn safe_fetch(
     allow_localhost: bool,
     max_redirects: usize,
     timeout: Duration,
-) -> Result<reqwest::Response, ApiError> {
+) -> Result<FetchedResponse, ApiError> {
     let mut current_url = raw_url.to_string();
     let mut current_headers = headers;
+    let mut current_method = method;
+    let mut current_body = body;
     let mut visited = HashSet::new();
 
     for _ in 0..=max_redirects {
         let url = Url::parse(&current_url).map_err(|_| ApiError::new(400, "Invalid URL"))?;
         if url.scheme() != "http" && url.scheme() != "https" {
-            return Err(ApiError::new(400, "Blocked non-http(s) scheme"));
+            return Err(ApiError::ssrf("Blocked non-http(s) scheme"));
         }
         let host = url
             .host_str()
             .ok_or_else(|| ApiError::new(400, "Invalid URL"))?;
         assert_public_host(host, allow_localhost).await?;
 
-        let key = format!("{}{}", url.origin().ascii_serialization(), url.path());
+        let query_suffix = url
+            .query()
+            .map(|query| format!("?{query}"))
+            .unwrap_or_default();
+        let key = format!(
+            "{}{}{}",
+            url.origin().ascii_serialization(),
+            url.path(),
+            query_suffix
+        );
         if !visited.insert(key) {
             return Err(ApiError::new(400, "Redirect loop"));
         }
 
-        let mut request = client.request(method.clone(), url.clone());
+        let mut request = client.request(current_method.clone(), url.clone());
         request = request.headers(current_headers.clone());
-        if let Some(body) = &body {
+        if let Some(body) = &current_body {
             request = request.body(body.clone());
         }
         let response = match tokio::time::timeout(timeout, request.send()).await {
@@ -400,13 +434,34 @@ pub async fn safe_fetch(
             let next_url = url
                 .join(&location)
                 .map_err(|_| ApiError::new(400, "Invalid URL"))?;
-            if next_url.host_str() != url.host_str() || next_url.port() != url.port() {
+            if next_url.scheme() != url.scheme()
+                || next_url.host_str() != url.host_str()
+                || next_url.port_or_known_default() != url.port_or_known_default()
+            {
                 current_headers.remove(header::AUTHORIZATION);
+            }
+            if status == 303 || ((status == 301 || status == 302) && current_method == Method::POST)
+            {
+                current_method = Method::GET;
+                current_body = None;
+                current_headers.remove(header::CONTENT_TYPE);
+                current_headers.remove(header::CONTENT_LENGTH);
             }
             current_url = next_url.to_string();
             continue;
         }
-        return Ok(response);
+
+        let headers = response.headers().clone();
+        let body = match tokio::time::timeout(timeout, response.bytes()).await {
+            Err(_) => return Err(ApiError::new(504, "Upstream timeout")),
+            Ok(Err(_)) => return Err(ApiError::new(504, "Upstream connection failed")),
+            Ok(Ok(bytes)) => bytes.to_vec(),
+        };
+        return Ok(FetchedResponse {
+            status,
+            headers,
+            body,
+        });
     }
     Err(ApiError::new(400, "Too many redirects"))
 }
@@ -437,6 +492,30 @@ pub fn detect_mime(bytes: &[u8]) -> Option<&'static str> {
         return Some("image/gif");
     }
     None
+}
+
+fn normalize_image_content_type(raw: &str, bytes: &[u8]) -> String {
+    let candidate = raw
+        .split(';')
+        .next()
+        .unwrap_or("")
+        .trim()
+        .to_ascii_lowercase();
+    const ALLOWED: &[&str] = &[
+        "image/png",
+        "image/jpeg",
+        "image/webp",
+        "image/gif",
+        "image/avif",
+        "image/bmp",
+        "image/x-icon",
+        "image/tiff",
+    ];
+    if ALLOWED.contains(&candidate.as_str()) {
+        candidate
+    } else {
+        detect_mime(bytes).unwrap_or("image/png").to_string()
+    }
 }
 
 fn truncate_chars(text: &str, limit: usize) -> String {
@@ -522,14 +601,14 @@ pub async fn handle_request(state: &AppState, raw_url: &str) -> Result<ImageResp
     )
     .await?;
 
-    let status = upstream_res.status().as_u16();
+    let status = upstream_res.status;
     match status {
         401 => return Err(ApiError::new(401, "Upstream authentication failed")),
         403 => return Err(ApiError::new(403, "Upstream authorization failed")),
         429 => return Err(ApiError::new(429, "Upstream rate limit")),
         500..=599 => return Err(ApiError::new(502, "Upstream server error")),
         _ if !(200..300).contains(&status) => {
-            let text = upstream_res.text().await.unwrap_or_default();
+            let text = String::from_utf8_lossy(&upstream_res.body);
             let message = sanitize_upstream_error(&text);
             let message = if message.is_empty() {
                 "Upstream rejected request".to_string()
@@ -541,9 +620,7 @@ pub async fn handle_request(state: &AppState, raw_url: &str) -> Result<ImageResp
         _ => {}
     }
 
-    let json: Value = upstream_res
-        .json()
-        .await
+    let json: Value = serde_json::from_slice(&upstream_res.body)
         .map_err(|_| ApiError::new(502, "Upstream returned non-JSON response"))?;
     let item = json
         .get("data")
@@ -570,37 +647,24 @@ pub async fn handle_request(state: &AppState, raw_url: &str) -> Result<ImageResp
         .await;
         let image_response = match image_response {
             Ok(response) => response,
-            Err(error) if error.status == 400 => {
+            Err(error) if error.ssrf => {
                 return Err(ApiError::new(502, "Image URL blocked by SSRF protection"))
             }
             Err(_) => return Err(ApiError::new(502, "Failed to fetch generated image")),
         };
-        if !image_response.status().is_success() {
+        if !(200..300).contains(&image_response.status) {
             return Err(ApiError::new(
                 502,
-                format!("Image fetch failed ({})", image_response.status().as_u16()),
+                format!("Image fetch failed ({})", image_response.status),
             ));
         }
         let header_content_type = image_response
-            .headers()
+            .headers
             .get(header::CONTENT_TYPE)
             .and_then(|value| value.to_str().ok())
-            .unwrap_or("")
-            .split(';')
-            .next()
-            .unwrap_or("")
-            .trim()
-            .to_string();
-        let bytes = image_response
-            .bytes()
-            .await
-            .map_err(|_| ApiError::new(502, "Failed to fetch generated image"))?
-            .to_vec();
-        let content_type = if !header_content_type.is_empty() {
-            header_content_type
-        } else {
-            detect_mime(&bytes).unwrap_or("image/png").to_string()
-        };
+            .unwrap_or("");
+        let bytes = image_response.body;
+        let content_type = normalize_image_content_type(header_content_type, &bytes);
         return Ok(ImageResponse {
             bytes,
             content_type,
@@ -625,17 +689,7 @@ pub async fn handle_request(state: &AppState, raw_url: &str) -> Result<ImageResp
                     .filter(|value| !value.is_empty())
             })
             .unwrap_or("");
-        let header_content_type = raw_content_type
-            .split(';')
-            .next()
-            .unwrap_or("")
-            .trim()
-            .to_string();
-        let content_type = if !header_content_type.is_empty() {
-            header_content_type
-        } else {
-            detect_mime(&bytes).unwrap_or("image/png").to_string()
-        };
+        let content_type = normalize_image_content_type(raw_content_type, &bytes);
         return Ok(ImageResponse {
             bytes,
             content_type,
@@ -895,6 +949,8 @@ mod tests {
             "fe80::1",
             "fc00::1",
             "::ffff:127.0.0.1",
+            "64:ff9b::a00:5ff",
+            "2002::1",
             "0.0.0.0",
             "224.0.0.1",
             "255.255.255.255",
